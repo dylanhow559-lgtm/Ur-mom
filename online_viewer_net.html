@@ -1,0 +1,919 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AstroFactory</title>
+<style>
+/* CSS - HUD & LAYOUT */
+:root { --bg: #111; --panel: #222; --accent: #f39c12; --text: #ecf0f1; --alert: #e74c3c; }
+* { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: var(--bg); color: var(--text); font-family: monospace; overflow: hidden; touch-action: none; }
+canvas { display: block; width: 100%; height: 100%; }
+
+#ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; display: flex; flex-direction: column; justify-content: space-between; }
+.panel { background: rgba(34, 34, 34, 0.9); border: 1px solid #444; padding: 10px; pointer-events: auto; }
+
+/* Top Bar */
+#top-bar { display: flex; justify-content: space-between; align-items: flex-start; padding: 10px; }
+#power-hud { font-size: 16px; font-weight: bold; }
+.btn { background: #333; color: var(--text); border: 1px solid #555; padding: 8px 16px; cursor: pointer; font-family: monospace; border-radius: 4px; }
+.btn:active { background: #555; }
+.btn-accent { background: var(--accent); color: #000; font-weight: bold; border: none; }
+
+/* Minimap & Milestones */
+#right-panels { display: flex; flex-direction: column; gap: 10px; align-items: flex-end; pointer-events: auto; }
+#minimap-container { width: 120px; height: 120px; border: 2px solid #555; background: #000; position: relative; cursor: pointer; }
+#minimap { width: 100%; height: 100%; display: block; }
+#milestones { width: 200px; max-height: 200px; overflow-y: auto; font-size: 12px; }
+.milestone { margin-bottom: 5px; color: #aaa; }
+.milestone.done { color: #2ecc71; text-decoration: line-through; }
+
+/* Bottom Bar / Hotbar / Joystick */
+#bottom-bar { display: flex; justify-content: space-between; align-items: flex-end; padding: 10px; }
+#joystick-zone { width: 120px; height: 120px; position: relative; pointer-events: auto; display: none; }
+#joystick-base { width: 100px; height: 100px; border-radius: 50%; background: rgba(255,255,255,0.1); position: absolute; bottom: 10px; left: 10px; }
+#joystick-stick { width: 40px; height: 40px; border-radius: 50%; background: rgba(255,255,255,0.3); position: absolute; top: 30px; left: 30px; }
+#hotbar { display: flex; gap: 5px; pointer-events: auto; background: rgba(0,0,0,0.5); padding: 5px; border-radius: 8px; }
+.slot { width: 44px; height: 44px; border: 2px solid #555; background: #222; position: relative; cursor: pointer; display: flex; justify-content: center; align-items: center; font-size: 20px; }
+.slot.active { border-color: var(--accent); }
+.slot-qty { position: absolute; bottom: 2px; right: 2px; font-size: 10px; font-weight: bold; }
+
+/* Build Menu & Modals */
+#build-menu, #research-menu { position: absolute; top: 10%; left: 50%; transform: translateX(-50%); width: 80%; max-width: 600px; max-height: 80%; background: var(--panel); border: 2px solid var(--accent); display: none; flex-direction: column; pointer-events: auto; z-index: 100; overflow-y: auto; padding: 20px; box-shadow: 0 0 20px rgba(0,0,0,0.8); }
+.grid-container { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin-top: 10px; }
+.build-item { border: 1px solid #555; padding: 10px; text-align: center; cursor: pointer; background: #333; }
+.build-item:hover { background: #444; }
+.build-cost { font-size: 10px; color: #aaa; margin-top: 5px; }
+
+/* Toasts */
+#toast-container { position: absolute; bottom: 80px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 5px; pointer-events: none; align-items: center; }
+.toast { background: rgba(0,0,0,0.8); color: #fff; padding: 8px 16px; border-radius: 20px; font-size: 14px; animation: fadeout 3s forwards; border: 1px solid var(--accent); }
+@keyframes fadeout { 0% { opacity: 1; } 80% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Mobile Controls */
+#mobile-actions { display: none; gap: 10px; pointer-events: auto; }
+.action-btn { width: 50px; height: 50px; border-radius: 50%; background: #333; border: 2px solid #555; display: flex; justify-content: center; align-items: center; color: white; font-weight: bold; }
+
+@media (max-width: 768px) {
+    #joystick-zone, #mobile-actions { display: flex; }
+    #hotbar { display: none; } /* Simplify on mobile to use build menu */
+}
+</style>
+</head>
+<body>
+
+<canvas id="gameCanvas"></canvas>
+
+<div id="ui-layer">
+    <div id="top-bar">
+        <div class="panel" style="display: flex; gap: 10px; align-items: center;">
+            <div id="power-hud">⚡ 0 / 0 MW</div>
+            <button class="btn" id="btn-save">Save</button>
+            <button class="btn" id="btn-load">Load</button>
+            <button class="btn btn-accent" id="btn-research">Research</button>
+        </div>
+        <div id="right-panels">
+            <div id="minimap-container"><canvas id="minimap"></canvas></div>
+            <div class="panel" id="milestones">
+                <strong>Milestones</strong>
+                <div id="milestone-list"></div>
+            </div>
+        </div>
+    </div>
+    
+    <div id="toast-container"></div>
+
+    <div id="bottom-bar">
+        <div id="joystick-zone">
+            <div id="joystick-base"><div id="joystick-stick"></div></div>
+        </div>
+        <div id="hotbar"></div>
+        <div id="mobile-actions">
+            <div class="action-btn" id="btn-rot">R</div>
+            <div class="action-btn" id="btn-build-menu" style="background:var(--accent);color:#000;">B</div>
+            <div class="action-btn" id="btn-mine" style="border-color:#e74c3c;">X</div>
+        </div>
+    </div>
+</div>
+
+<div id="build-menu">
+    <div style="display: flex; justify-content: space-between;">
+        <h2>Build Menu</h2>
+        <button class="btn" id="close-build">Close</button>
+    </div>
+    <div class="grid-container" id="build-list"></div>
+</div>
+
+<div id="research-menu">
+    <div style="display: flex; justify-content: space-between;">
+        <h2>Research Terminal</h2>
+        <button class="btn" id="close-research">Close</button>
+    </div>
+    <div id="research-tiers"></div>
+</div>
+
+<script>
+/**
+ * ASTROFACTORY
+ * Single-file 2D Factory Automation Engine
+ */
+
+// ==========================================
+// CONSTANTS & CONFIG
+// ==========================================
+const TS = 48; // Tile Size
+const MAP_W = 100, MAP_H = 100;
+const FPS = 60, STEP = 1/FPS;
+
+const COLORS = {
+    bg: '#1a1a1a', grid: '#2a2a2a', 
+    player: '#3498db', ghostValid: 'rgba(46, 204, 113, 0.5)', ghostInvalid: 'rgba(231, 76, 60, 0.5)',
+    belt: '#34495e', powerPole: '#f1c40f', wire: 'rgba(241, 196, 15, 0.5)'
+};
+
+const RES = {
+    0: { name: 'None', color: null },
+    1: { name: 'Iron Ore', color: '#d35400' },
+    2: { name: 'Copper Ore', color: '#e67e22' },
+    3: { name: 'Stone', color: '#7f8c8d' },
+    4: { name: 'Coal', color: '#2c3e50' },
+    5: { name: 'Crude Oil', color: '#111' }
+};
+
+const RECIPES = {
+    'Iron Ingot': { in: {'Iron Ore': 1}, out: {'Iron Ingot': 1}, time: 3, type: 'Smelter' },
+    'Copper Ingot': { in: {'Copper Ore': 1}, out: {'Copper Ingot': 1}, time: 3, type: 'Smelter' },
+    'Concrete': { in: {'Stone': 2}, out: {'Concrete': 1}, time: 5, type: 'Smelter' },
+    'Iron Plate': { in: {'Iron Ingot': 1}, out: {'Iron Plate': 1}, time: 4, type: 'Constructor' },
+    'Iron Rod': { in: {'Iron Ingot': 1}, out: {'Iron Rod': 1}, time: 4, type: 'Constructor' },
+    'Wire': { in: {'Copper Ingot': 1}, out: {'Wire': 2}, time: 2, type: 'Constructor' },
+    'Cable': { in: {'Wire': 2}, out: {'Cable': 1}, time: 4, type: 'Constructor' },
+    'Rotor': { in: {'Iron Plate': 1, 'Iron Rod': 4}, out: {'Rotor': 1}, time: 12, type: 'Constructor' },
+    'Reinforced Plate': { in: {'Iron Plate': 4, 'Iron Rod': 8}, out: {'Reinforced Plate': 1}, time: 16, type: 'Assembler' },
+    'Stator': { in: {'Cable': 5, 'Iron Rod': 3}, out: {'Stator': 1}, time: 12, type: 'Assembler' },
+    'Motor': { in: {'Rotor': 2, 'Stator': 2}, out: {'Motor': 1}, time: 20, type: 'Assembler' },
+    'Plastic': { in: {'Crude Oil': 2}, out: {'Plastic': 1, 'Rubber': 1}, time: 6, type: 'Refinery' }
+};
+
+const BUILDINGS = {
+    'Miner': { w: 1, h: 1, type: 'miner', color: '#555', cost: {'Iron Plate': 5}, power: 5, tier: 1 },
+    'Smelter': { w: 1, h: 1, type: 'crafter', color: '#e74c3c', cost: {'Iron Plate': 5, 'Wire': 5}, power: 4, tier: 1 },
+    'Constructor': { w: 1, h: 1, type: 'crafter', color: '#f39c12', cost: {'Iron Plate': 10, 'Cable': 5}, power: 4, tier: 1 },
+    'Assembler': { w: 2, h: 2, type: 'crafter', color: '#9b59b6', cost: {'Reinforced Plate': 5, 'Rotor': 2}, power: 15, tier: 2 },
+    'Oil Pump': { w: 2, h: 2, type: 'pump', color: '#222', cost: {'Motor': 5}, power: 20, tier: 2 },
+    'Refinery': { w: 3, h: 4, type: 'crafter', color: '#34495e', cost: {'Motor': 10, 'Concrete': 20}, power: 30, tier: 3 },
+    'Biomass Burner': { w: 2, h: 2, type: 'generator', color: '#27ae60', cost: {'Iron Plate': 10}, gen: 30, tier: 1 },
+    'Coal Generator': { w: 2, h: 3, type: 'generator', color: '#2c3e50', cost: {'Reinforced Plate': 10, 'Rotor': 5}, gen: 75, tier: 2 },
+    'Power Pole': { w: 1, h: 1, type: 'pole', color: '#f1c40f', cost: {'Iron Rod': 2, 'Wire': 2}, range: 6, connectRange: 12, tier: 1 },
+    'Belt': { w: 1, h: 1, type: 'belt', color: '#34495e', cost: {'Iron Plate': 1}, speed: 1, tier: 1 },
+    'Belt Mk2': { w: 1, h: 1, type: 'belt', color: '#2980b9', cost: {'Reinforced Plate': 1}, speed: 2, tier: 2 },
+    'Splitter': { w: 1, h: 1, type: 'logistics', sub: 'split', color: '#8e44ad', cost: {'Iron Plate': 2, 'Iron Rod': 2}, tier: 2 },
+    'Merger': { w: 1, h: 1, type: 'logistics', sub: 'merge', color: '#2ecc71', cost: {'Iron Plate': 2, 'Iron Rod': 2}, tier: 2 },
+    'Storage': { w: 1, h: 1, type: 'storage', color: '#95a5a6', cost: {'Iron Plate': 10}, slots: 200, tier: 1 },
+    'Pipe': { w: 1, h: 1, type: 'pipe', color: '#16a085', cost: {'Iron Plate': 1}, tier: 2 },
+    'Space Elevator': { w: 3, h: 3, type: 'elevator', color: '#ecf0f1', cost: {'Concrete': 50, 'Motor': 20}, tier: 3 }
+};
+
+const RESEARCH = [
+    { tier: 1, cost: {}, unlocks: ['Miner','Smelter','Constructor','Belt','Biomass Burner','Power Pole','Storage'] },
+    { tier: 2, cost: {'Reinforced Plate': 50, 'Rotor': 25}, unlocks: ['Assembler','Belt Mk2','Splitter','Merger','Coal Generator','Oil Pump','Pipe'] },
+    { tier: 3, cost: {'Motor': 50, 'Plastic': 30}, unlocks: ['Refinery','Space Elevator'] }
+];
+
+const MILESTONES = [
+    { id: 0, text: "Produce 1 Iron Ingot", check: () => GS.stats['Iron Ingot'] > 0 },
+    { id: 1, text: "Unlock Tier 2", check: () => GS.tier >= 2 },
+    { id: 2, text: "Produce 100 Rotors", check: () => GS.stats['Rotor'] >= 100 },
+    { id: 3, text: "Unlock Tier 3", check: () => GS.tier >= 3 },
+    { id: 4, text: "Produce 50 Motors", check: () => GS.stats['Motor'] >= 50 },
+    { id: 5, text: "Ship Elevator Part (10 Motor, 20 Rein. Plate, 10 Cable)", check: () => GS.won }
+];
+
+// ==========================================
+// GAME STATE & ENGINE
+// ==========================================
+let GS = initGameState();
+
+function initGameState() {
+    return {
+        world: new Uint8Array(MAP_W * MAP_H), // 0: empty, 1-5: resources
+        buildings: [],
+        bGrid: new Array(MAP_W * MAP_H).fill(-1),
+        player: { x: MAP_W/2 * TS, y: MAP_H/2 * TS, inv: {'Iron Plate': 100, 'Iron Rod': 100, 'Wire': 100, Wood: 100} }, // Starter items
+        cam: { x: 0, y: 0, z: 1 },
+        tier: 1,
+        stats: {},
+        power: { gen: 0, cons: 0, ok: true },
+        time: 0,
+        won: false,
+        nextBid: 1
+    };
+}
+
+const Engine = {
+    canvas: document.getElementById('gameCanvas'),
+    ctx: document.getElementById('gameCanvas').getContext('2d'),
+    mmCtx: document.getElementById('minimap').getContext('2d'),
+    keys: {}, touch: { active: false, x: 0, y: 0, jx: 0, jy: 0 },
+    mouse: { x: 0, y: 0, worldX: 0, worldY: 0, down: false, rightDown: false },
+    buildMode: null, buildRot: 0,
+    lastFrame: 0, acc: 0,
+    isMobile: /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent)
+};
+
+// ==========================================
+// WORLD GENERATION
+// ==========================================
+function pseudoRand(x, y) {
+    let n = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+    return n - Math.floor(n);
+}
+
+function generateWorld() {
+    for (let y = 0; y < MAP_H; y++) {
+        for (let x = 0; x < MAP_W; x++) {
+            let i = y * MAP_W + x;
+            let n1 = pseudoRand(x*0.1, y*0.1);
+            let n2 = pseudoRand(x*0.05, y*0.05);
+            
+            if (n1 > 0.8) GS.world[i] = 1; // Iron
+            else if (n1 < 0.1) GS.world[i] = 2; // Copper
+            else if (n2 > 0.85) GS.world[i] = 3; // Stone
+            else if (n2 < 0.05) GS.world[i] = 4; // Coal
+            else if (Math.abs(n1-0.5) < 0.02 && n2 > 0.5) GS.world[i] = 5; // Oil
+            else GS.world[i] = 0;
+        }
+    }
+    drawMinimap();
+}
+
+function getTile(x, y) {
+    if (x < 0 || x >= MAP_W || y < 0 || y >= MAP_H) return null;
+    return GS.world[y * MAP_W + x];
+}
+
+// ==========================================
+// LOGISTICS & BUILDINGS
+// ==========================================
+function addBuilding(type, gx, gy, rot) {
+    let def = BUILDINGS[type];
+    if (!def) return;
+    
+    // Check bounds & collision
+    for(let y=0; y<def.h; y++) {
+        for(let x=0; x<def.w; x++) {
+            let cx = gx + x, cy = gy + y;
+            if (cx < 0 || cx >= MAP_W || cy < 0 || cy >= MAP_H) return false;
+            if (GS.bGrid[cy * MAP_W + cx] !== -1) return false;
+        }
+    }
+    
+    // Check cost
+    for (let item in def.cost) {
+        if ((GS.player.inv[item] || 0) < def.cost[item]) { toast(`Need ${item}`); return false; }
+    }
+    for (let item in def.cost) { GS.player.inv[item] -= def.cost[item]; }
+
+    let b = {
+        id: GS.nextBid++, type: type, class: def.type,
+        x: gx, y: gy, w: def.w, h: def.h, rot: rot,
+        inBuffer: {}, outBuffer: {}, items: [], timer: 0,
+        powerOk: true, recipe: null
+    };
+
+    if (b.class === 'miner' || b.class === 'pump') {
+        b.resType = getTile(gx, gy);
+        if (b.resType === 0) { toast("Must place on resource"); return false; }
+        if (b.class === 'pump' && b.resType !== 5) { toast("Pumps only on oil"); return false; }
+    }
+    if (b.class === 'crafter') {
+        // Auto-select first available recipe based on tier
+        b.recipe = Object.keys(RECIPES).find(k => RECIPES[k].type === type);
+    }
+
+    GS.buildings.push(b);
+    for(let y=0; y<def.h; y++) {
+        for(let x=0; x<def.w; x++) {
+            GS.bGrid[(gy+y) * MAP_W + (gx+x)] = b.id;
+        }
+    }
+    updateHUD();
+    return true;
+}
+
+function removeBuilding(gx, gy) {
+    let bid = GS.bGrid[gy * MAP_W + gx];
+    if (bid === -1) return;
+    let idx = GS.buildings.findIndex(b => b.id === bid);
+    let b = GS.buildings[idx];
+    
+    // Refund
+    let def = BUILDINGS[b.type];
+    for(let item in def.cost) {
+        GS.player.inv[item] = (GS.player.inv[item]||0) + Math.floor(def.cost[item] * 0.8);
+    }
+    
+    for(let y=0; y<def.h; y++) {
+        for(let x=0; x<def.w; x++) {
+            GS.bGrid[(b.y+y) * MAP_W + (b.x+x)] = -1;
+        }
+    }
+    GS.buildings.splice(idx, 1);
+    updateHUD();
+}
+
+function getBuildingAt(gx, gy) {
+    if (gx < 0 || gx >= MAP_W || gy < 0 || gy >= MAP_H) return null;
+    let bid = GS.bGrid[gy * MAP_W + gx];
+    if (bid === -1) return null;
+    return GS.buildings.find(b => b.id === bid);
+}
+
+// Direction vectors: 0=N, 1=E, 2=S, 3=W
+const DIRS = [[0,-1], [1,0], [0,1], [-1,0]];
+
+function pushToNext(b, itemType) {
+    let outX = b.x, outY = b.y;
+    // Calculate output tile based on rotation
+    if(b.rot===0) { outX += Math.floor(b.w/2); outY -= 1; }
+    if(b.rot===1) { outX += b.w; outY += Math.floor(b.h/2); }
+    if(b.rot===2) { outX += Math.floor(b.w/2); outY += b.h; }
+    if(b.rot===3) { outX -= 1; outY += Math.floor(b.h/2); }
+
+    let nextB = getBuildingAt(outX, outY);
+    if (!nextB) return false;
+
+    if (nextB.class === 'belt' || nextB.class === 'pipe') {
+        // Can only push onto start of belt/pipe
+        if (nextB.items.length < (nextB.type==='Belt Mk2'?2:1) ) {
+            nextB.items.push({type: itemType, p: 0});
+            return true;
+        }
+    } else if (nextB.class === 'crafter' || nextB.class === 'generator') {
+        let rec = RECIPES[nextB.recipe];
+        if (rec && rec.in[itemType] && (nextB.inBuffer[itemType]||0) < 20) {
+            nextB.inBuffer[itemType] = (nextB.inBuffer[itemType]||0) + 1;
+            return true;
+        } else if (nextB.class === 'generator' && itemType === 'Coal' && (nextB.inBuffer['Coal']||0) < 50) {
+            nextB.inBuffer['Coal'] = (nextB.inBuffer['Coal']||0) + 1;
+            return true;
+        }
+    } else if (nextB.class === 'storage') {
+        let total = Object.values(nextB.inBuffer).reduce((a,b)=>a+b,0);
+        if (total < BUILDINGS[nextB.type].slots) {
+            nextB.inBuffer[itemType] = (nextB.inBuffer[itemType]||0) + 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+function updateLogistics(dt) {
+    GS.power.gen = 0;
+    GS.power.cons = 0;
+
+    // Calculate Power
+    for (let b of GS.buildings) {
+        let def = BUILDINGS[b.type];
+        if (b.class === 'generator') {
+            if (b.type === 'Biomass Burner' && GS.player.inv['Wood'] > 0) {
+                GS.power.gen += def.gen; 
+                if(Math.random()<0.01) GS.player.inv['Wood']--; // rough burn rate
+            }
+            if (b.type === 'Coal Generator' && (b.inBuffer['Coal']||0) > 0) {
+                GS.power.gen += def.gen;
+                b.timer += dt; if(b.timer > 2) { b.inBuffer['Coal']--; b.timer=0; }
+            }
+        }
+        if (def.power) GS.power.cons += def.power;
+    }
+    GS.power.ok = GS.power.gen >= GS.power.cons || GS.power.cons === 0;
+
+    // Process Buildings
+    for (let b of GS.buildings) {
+        b.powerOk = b.class === 'generator' || GS.power.ok;
+        if (!b.powerOk && b.class !== 'belt' && b.class !== 'pipe') continue;
+
+        let def = BUILDINGS[b.type];
+
+        if (b.class === 'miner' || b.class === 'pump') {
+            b.timer += dt;
+            if (b.timer >= 1.0) {
+                let resName = RES[b.resType].name;
+                b.outBuffer[resName] = (b.outBuffer[resName]||0) + 1;
+                b.timer = 0;
+            }
+            for (let k in b.outBuffer) {
+                if (b.outBuffer[k] > 0 && pushToNext(b, k)) b.outBuffer[k]--;
+            }
+        }
+        else if (b.class === 'crafter') {
+            if (!b.recipe) continue;
+            let rec = RECIPES[b.recipe];
+            let canCraft = true;
+            for (let k in rec.in) {
+                if ((b.inBuffer[k]||0) < rec.in[k]) canCraft = false;
+            }
+            
+            if (canCraft) {
+                b.timer += dt;
+                if (b.timer >= rec.time) {
+                    for (let k in rec.in) b.inBuffer[k] -= rec.in[k];
+                    for (let k in rec.out) {
+                        b.outBuffer[k] = (b.outBuffer[k]||0) + rec.out[k];
+                        GS.stats[k] = (GS.stats[k]||0) + rec.out[k];
+                    }
+                    b.timer = 0;
+                }
+            } else { b.timer = 0; }
+
+            for (let k in b.outBuffer) {
+                if (b.outBuffer[k] > 0 && pushToNext(b, k)) b.outBuffer[k]--;
+            }
+        }
+        else if (b.class === 'belt' || b.class === 'pipe') {
+            let speed = def.speed || 1;
+            for (let i = 0; i < b.items.length; i++) {
+                let item = b.items[i];
+                item.p += speed * dt;
+                if (item.p >= 1) {
+                    if (pushToNext(b, item.type)) {
+                        b.items.splice(i, 1);
+                        i--;
+                    } else {
+                        item.p = 1; // block
+                    }
+                }
+            }
+        }
+        else if (b.class === 'elevator') {
+            let req = {'Motor':10, 'Reinforced Plate':20, 'Cable':10};
+            let done = true;
+            for(let k in req) {
+                if ((b.inBuffer[k]||0) < req[k]) done = false;
+            }
+            if(done && !GS.won) {
+                GS.won = true;
+                toast("WIN CONDITION MET! Space Elevator Part Shipped!");
+                checkMilestones();
+            }
+        }
+    }
+}
+
+// ==========================================
+// UPDATE & RENDER LOOP
+// ==========================================
+function update(dt) {
+    GS.time += dt;
+
+    // Movement
+    let speed = 200 * dt;
+    let dx = 0, dy = 0;
+    
+    if (Engine.keys['w'] || Engine.keys['arrowup']) dy -= 1;
+    if (Engine.keys['s'] || Engine.keys['arrowdown']) dy += 1;
+    if (Engine.keys['a'] || Engine.keys['arrowleft']) dx -= 1;
+    if (Engine.keys['d'] || Engine.keys['arrowright']) dx += 1;
+    
+    if (Engine.touch.active) {
+        dx = Engine.touch.jx;
+        dy = Engine.touch.jy;
+    }
+
+    // Normalize
+    if (dx !== 0 && dy !== 0) {
+        let l = Math.sqrt(dx*dx + dy*dy);
+        dx /= l; dy /= l;
+    }
+
+    GS.player.x += dx * speed;
+    GS.player.y += dy * speed;
+
+    // Bounds
+    GS.player.x = Math.max(0, Math.min(GS.player.x, MAP_W*TS));
+    GS.player.y = Math.max(0, Math.min(GS.player.y, MAP_H*TS));
+
+    // Camera follow
+    Engine.cam.x = GS.player.x - Engine.canvas.width / (2 * Engine.cam.z);
+    Engine.cam.y = GS.player.y - Engine.canvas.height / (2 * Engine.cam.z);
+
+    // Manual mining
+    if ((Engine.keys['x'] || Engine.mouse.down) && !Engine.buildMode) {
+        let gx = Math.floor(Engine.mouse.worldX / TS);
+        let gy = Math.floor(Engine.mouse.worldY / TS);
+        let dist = Math.hypot(GS.player.x - Engine.mouse.worldX, GS.player.y - Engine.mouse.worldY);
+        if (dist < TS * 3) {
+            let t = getTile(gx, gy);
+            if (t > 0) {
+                GS.player.mineTimer = (GS.player.mineTimer||0) + dt;
+                if (GS.player.mineTimer > 0.5) {
+                    let rName = RES[t].name;
+                    GS.player.inv[rName] = (GS.player.inv[rName]||0) + 1;
+                    GS.player.mineTimer = 0;
+                    toast(`Mined +1 ${rName}`);
+                    updateHUD();
+                }
+            }
+        }
+    } else {
+        GS.player.mineTimer = 0;
+    }
+
+    updateLogistics(dt);
+    if(Math.floor(GS.time) % 5 === 0) checkMilestones();
+}
+
+function drawGrid(minCol, maxCol, minRow, maxRow) {
+    let ctx = Engine.ctx;
+    ctx.strokeStyle = COLORS.grid;
+    ctx.lineWidth = 1 / Engine.cam.z;
+    ctx.beginPath();
+    for (let x = minCol; x <= maxCol; x++) { ctx.moveTo(x*TS, minRow*TS); ctx.lineTo(x*TS, maxRow*TS); }
+    for (let y = minRow; y <= maxRow; y++) { ctx.moveTo(minCol*TS, y*TS); ctx.lineTo(maxCol*TS, y*TS); }
+    ctx.stroke();
+}
+
+function render() {
+    let ctx = Engine.ctx;
+    let cw = Engine.canvas.width;
+    let ch = Engine.canvas.height;
+    
+    ctx.fillStyle = COLORS.bg;
+    ctx.fillRect(0, 0, cw, ch);
+
+    ctx.save();
+    ctx.scale(Engine.cam.z, Engine.cam.z);
+    ctx.translate(-Engine.cam.x, -Engine.cam.y);
+
+    // Culling bounds
+    let minCol = Math.max(0, Math.floor(Engine.cam.x / TS));
+    let maxCol = Math.min(MAP_W, Math.ceil((Engine.cam.x + cw / Engine.cam.z) / TS));
+    let minRow = Math.max(0, Math.floor(Engine.cam.y / TS));
+    let maxRow = Math.min(MAP_H, Math.ceil((Engine.cam.y + ch / Engine.cam.z) / TS));
+
+    // Draw terrain
+    for (let y = minRow; y < maxRow; y++) {
+        for (let x = minCol; x < maxCol; x++) {
+            let t = GS.world[y * MAP_W + x];
+            if (t > 0) {
+                ctx.fillStyle = RES[t].color;
+                ctx.globalAlpha = 0.5;
+                ctx.fillRect(x*TS, y*TS, TS, TS);
+                ctx.globalAlpha = 1.0;
+            }
+        }
+    }
+    
+    drawGrid(minCol, maxCol, minRow, maxRow);
+
+    // Draw Buildings
+    for (let b of GS.buildings) {
+        if (b.x + b.w < minCol || b.x > maxCol || b.y + b.h < minRow || b.y > maxRow) continue;
+        let def = BUILDINGS[b.type];
+        
+        ctx.save();
+        // Translate to center of building for rotation
+        ctx.translate(b.x * TS + (def.w*TS)/2, b.y * TS + (def.h*TS)/2);
+        ctx.rotate(b.rot * Math.PI / 2);
+        
+        ctx.fillStyle = def.color;
+        ctx.fillRect(-def.w*TS/2 + 2, -def.h*TS/2 + 2, def.w*TS - 4, def.h*TS - 4);
+        
+        // Power indicator
+        if (!b.powerOk && b.class !== 'belt' && b.class !== 'pipe') {
+            ctx.fillStyle = '#e74c3c';
+            ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI*2); ctx.fill();
+        }
+
+        // Draw Belt items
+        if (b.class === 'belt' || b.class === 'pipe') {
+            ctx.fillStyle = 'rgba(255,255,255,0.2)';
+            ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(0, -10); ctx.lineTo(10, 0); ctx.fill(); // Direction arrow
+            
+            for (let item of b.items) {
+                // p is 0 to 1. Moves along Y axis (since rotation handles direction)
+                // Start at bottom (-h/2), end at top (h/2) conceptually? Wait, rotation.
+                // Default rotation 0: output is North (Y-). So start Y+, go to Y-.
+                let itemY = (TS/2) - (item.p * TS);
+                ctx.fillStyle = getItemColor(item.type);
+                ctx.fillRect(-4, itemY - 4, 8, 8);
+            }
+        }
+
+        ctx.restore();
+    }
+
+    // Draw Player
+    ctx.fillStyle = COLORS.player;
+    ctx.beginPath();
+    ctx.arc(GS.player.x, GS.player.y, TS/3, 0, Math.PI*2);
+    ctx.fill();
+
+    // Draw Ghost Building
+    if (Engine.buildMode) {
+        let def = BUILDINGS[Engine.buildMode];
+        let gx = Math.floor(Engine.mouse.worldX / TS);
+        let gy = Math.floor(Engine.mouse.worldY / TS);
+        
+        let valid = true;
+        for(let y=0; y<def.h; y++) {
+            for(let x=0; x<def.w; x++) {
+                let cx = gx+x, cy=gy+y;
+                if(cx<0||cx>=MAP_W||cy<0||cy>=MAP_H || GS.bGrid[cy*MAP_W+cx] !== -1) valid = false;
+            }
+        }
+        
+        ctx.save();
+        ctx.translate(gx * TS + (def.w*TS)/2, gy * TS + (def.h*TS)/2);
+        ctx.rotate(Engine.buildRot * Math.PI / 2);
+        ctx.fillStyle = valid ? COLORS.ghostValid : COLORS.ghostInvalid;
+        ctx.fillRect(-def.w*TS/2, -def.h*TS/2, def.w*TS, def.h*TS);
+        ctx.restore();
+    }
+
+    ctx.restore();
+
+    document.getElementById('power-hud').innerText = `⚡ ${GS.power.gen} / ${GS.power.cons} MW`;
+    document.getElementById('power-hud').style.color = GS.power.ok ? '#2ecc71' : '#e74c3c';
+}
+
+function getItemColor(name) {
+    if(name.includes('Ore')) return RES[1].color;
+    if(name.includes('Ingot')) return '#bdc3c7';
+    if(name.includes('Plate')) return '#95a5a6';
+    if(name.includes('Wire') || name.includes('Cable')) return '#e67e22';
+    return '#fff';
+}
+
+function gameLoop(time) {
+    requestAnimationFrame(gameLoop);
+    let dt = (time - Engine.lastFrame) / 1000;
+    Engine.lastFrame = time;
+    if (dt > 0.1) dt = 0.1; // clamp
+    
+    Engine.acc += dt;
+    while(Engine.acc >= STEP) {
+        update(STEP);
+        Engine.acc -= STEP;
+    }
+    render();
+}
+
+// ==========================================
+// INPUT HANDLING
+// ==========================================
+window.addEventListener('resize', resizeCanvas);
+function resizeCanvas() {
+    Engine.canvas.width = window.innerWidth;
+    Engine.canvas.height = window.innerHeight;
+}
+resizeCanvas();
+
+window.addEventListener('keydown', e => {
+    Engine.keys[e.key.toLowerCase()] = true;
+    if(e.key.toLowerCase() === 'r') Engine.buildRot = (Engine.buildRot + 1) % 4;
+    if(e.key === 'Escape') { Engine.buildMode = null; closeMenus(); }
+});
+window.addEventListener('keyup', e => Engine.keys[e.key.toLowerCase()] = false);
+
+Engine.canvas.addEventListener('pointerdown', e => {
+    Engine.mouse.down = true;
+    if (e.button === 2) Engine.mouse.rightDown = true;
+    updateMousePos(e);
+    handleTap();
+});
+Engine.canvas.addEventListener('pointermove', updateMousePos);
+Engine.canvas.addEventListener('pointerup', e => {
+    Engine.mouse.down = false;
+    if(e.button===2) Engine.mouse.rightDown = false;
+});
+Engine.canvas.addEventListener('contextmenu', e => e.preventDefault());
+Engine.canvas.addEventListener('wheel', e => {
+    Engine.cam.z *= (e.deltaY > 0 ? 0.9 : 1.1);
+    Engine.cam.z = Math.max(0.25, Math.min(Engine.cam.z, 2));
+});
+
+function updateMousePos(e) {
+    Engine.mouse.x = e.clientX;
+    Engine.mouse.y = e.clientY;
+    Engine.mouse.worldX = (e.clientX / Engine.cam.z) + Engine.cam.x;
+    Engine.mouse.worldY = (e.clientY / Engine.cam.z) + Engine.cam.y;
+}
+
+function handleTap() {
+    let gx = Math.floor(Engine.mouse.worldX / TS);
+    let gy = Math.floor(Engine.mouse.worldY / TS);
+
+    if (Engine.mouse.rightDown) {
+        removeBuilding(gx, gy);
+        return;
+    }
+
+    if (Engine.buildMode) {
+        if(addBuilding(Engine.buildMode, gx, gy, Engine.buildRot)) {
+            // Success, auto-place multiple belts
+            if(BUILDINGS[Engine.buildMode].class !== 'belt') Engine.buildMode = null;
+        }
+    } else {
+        let b = getBuildingAt(gx, gy);
+        if (b && b.class === 'crafter') {
+            // Cycle recipe
+            let recs = Object.keys(RECIPES).filter(k => RECIPES[k].type === b.type);
+            let idx = recs.indexOf(b.recipe);
+            b.recipe = recs[(idx + 1) % recs.length];
+            toast(`Recipe set to: ${b.recipe}`);
+        }
+    }
+}
+
+// Mobile Joystick
+const joyZone = document.getElementById('joystick-zone');
+const joyStick = document.getElementById('joystick-stick');
+joyZone.addEventListener('pointerdown', joyStart);
+joyZone.addEventListener('pointermove', joyMove);
+joyZone.addEventListener('pointerup', joyEnd);
+joyZone.addEventListener('pointercancel', joyEnd);
+
+function joyStart(e) { Engine.touch.active = true; joyMove(e); }
+function joyMove(e) {
+    if (!Engine.touch.active) return;
+    let rect = joyZone.getBoundingClientRect();
+    let cx = rect.left + 60, cy = rect.top + 60; // center of 120x120
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    let dist = Math.min(Math.hypot(dx, dy), 40);
+    let angle = Math.atan2(dy, dx);
+    
+    Engine.touch.jx = Math.cos(angle);
+    Engine.touch.jy = Math.sin(angle);
+    
+    joyStick.style.transform = `translate(${Math.cos(angle)*dist}px, ${Math.sin(angle)*dist}px)`;
+    e.stopPropagation();
+}
+function joyEnd() { Engine.touch.active = false; Engine.touch.jx = 0; Engine.touch.jy = 0; joyStick.style.transform = 'translate(0px, 0px)'; }
+
+document.getElementById('btn-rot').addEventListener('click', () => Engine.buildRot = (Engine.buildRot + 1) % 4);
+document.getElementById('btn-build-menu').addEventListener('click', toggleBuildMenu);
+document.getElementById('close-build').addEventListener('click', () => document.getElementById('build-menu').style.display = 'none');
+document.getElementById('btn-research').addEventListener('click', toggleResearchMenu);
+document.getElementById('close-research').addEventListener('click', () => document.getElementById('research-menu').style.display = 'none');
+
+// ==========================================
+// UI & HUD
+// ==========================================
+function toggleBuildMenu() {
+    let m = document.getElementById('build-menu');
+    if (m.style.display === 'flex') { m.style.display = 'none'; return; }
+    m.style.display = 'flex';
+    document.getElementById('research-menu').style.display = 'none';
+    
+    let list = document.getElementById('build-list');
+    list.innerHTML = '';
+    for (let k in BUILDINGS) {
+        let b = BUILDINGS[k];
+        if (b.tier > GS.tier) continue;
+        
+        let el = document.createElement('div');
+        el.className = 'build-item';
+        let costStr = Object.entries(b.cost).map(([ik, iv]) => `${iv} ${ik}`).join(', ');
+        el.innerHTML = `<strong>${k}</strong><div class="build-cost">${costStr}</div>`;
+        el.onclick = () => { Engine.buildMode = k; m.style.display = 'none'; };
+        list.appendChild(el);
+    }
+}
+
+function toggleResearchMenu() {
+    let m = document.getElementById('research-menu');
+    if (m.style.display === 'flex') { m.style.display = 'none'; return; }
+    m.style.display = 'flex';
+    document.getElementById('build-menu').style.display = 'none';
+    
+    let container = document.getElementById('research-tiers');
+    container.innerHTML = '';
+    
+    RESEARCH.forEach(r => {
+        let div = document.createElement('div');
+        div.className = 'panel';
+        div.style.marginBottom = '10px';
+        let isUnlocked = GS.tier >= r.tier;
+        let costStr = Object.keys(r.cost).length === 0 ? 'Free' : Object.entries(r.cost).map(([ik,iv])=>`${iv} ${ik}`).join(', ');
+        
+        div.innerHTML = `<h3>Tier ${r.tier} ${isUnlocked ? '(Unlocked)' : ''}</h3>
+                         <p style="font-size:12px; color:#aaa;">Cost: ${costStr}</p>
+                         <p style="font-size:12px;">Unlocks: ${r.unlocks.join(', ')}</p>`;
+        
+        if (!isUnlocked && GS.tier === r.tier - 1) {
+            let btn = document.createElement('button');
+            btn.className = 'btn btn-accent';
+            btn.innerText = 'Unlock';
+            btn.onclick = () => {
+                let canUnlock = true;
+                for(let k in r.cost) if((GS.player.inv[k]||0) < r.cost[k]) canUnlock = false;
+                if(canUnlock) {
+                    for(let k in r.cost) GS.player.inv[k] -= r.cost[k];
+                    GS.tier = r.tier;
+                    toast(`Tier ${r.tier} Unlocked!`);
+                    updateHUD();
+                    toggleResearchMenu();
+                    checkMilestones();
+                } else { toast("Missing resources!"); }
+            };
+            div.appendChild(btn);
+        }
+        container.appendChild(div);
+    });
+}
+
+function updateHUD() {
+    let hotbar = document.getElementById('hotbar');
+    hotbar.innerHTML = '';
+    let items = Object.entries(GS.player.inv).filter(([k,v]) => v > 0).slice(0, 10);
+    items.forEach(([k, v]) => {
+        let d = document.createElement('div');
+        d.className = 'slot';
+        d.title = k;
+        d.innerHTML = `<span style="font-size:10px;">${k.substring(0,3)}</span><div class="slot-qty">${v}</div>`;
+        hotbar.appendChild(d);
+    });
+}
+
+function toast(msg) {
+    let t = document.createElement('div');
+    t.className = 'toast';
+    t.innerText = msg;
+    document.getElementById('toast-container').appendChild(t);
+    setTimeout(() => t.remove(), 3000);
+}
+
+function checkMilestones() {
+    let list = document.getElementById('milestone-list');
+    list.innerHTML = '';
+    MILESTONES.forEach(m => {
+        let done = m.check();
+        let el = document.createElement('div');
+        el.className = `milestone ${done ? 'done' : ''}`;
+        el.innerText = `${done ? '✓' : '☐'} ${m.text}`;
+        list.appendChild(el);
+    });
+}
+
+function drawMinimap() {
+    Engine.mmCtx.fillStyle = COLORS.bg;
+    Engine.mmCtx.fillRect(0,0,120,120);
+    let scale = 120 / MAP_W;
+    for(let y=0; y<MAP_H; y++) {
+        for(let x=0; x<MAP_W; x++) {
+            let t = GS.world[y*MAP_W+x];
+            if(t>0) {
+                Engine.mmCtx.fillStyle = RES[t].color;
+                Engine.mmCtx.fillRect(x*scale, y*scale, scale, scale);
+            }
+        }
+    }
+}
+
+// ==========================================
+// SAVE & LOAD
+// ==========================================
+document.getElementById('btn-save').addEventListener('click', saveGame);
+document.getElementById('btn-load').addEventListener('click', loadGame);
+
+function saveGame() {
+    try {
+        let saveState = JSON.parse(JSON.stringify(GS));
+        // Convert Uint8Array to normal array for JSON
+        saveState.world = Array.from(GS.world);
+        localStorage.setItem('astrofactory_save', JSON.stringify(saveState));
+        toast('Game Saved!');
+    } catch(e) { toast('Save failed. Private browsing?'); }
+}
+
+function loadGame() {
+    try {
+        let d = localStorage.getItem('astrofactory_save');
+        if (d) {
+            let parsed = JSON.parse(d);
+            parsed.world = new Uint8Array(parsed.world);
+            GS = parsed;
+            drawMinimap();
+            updateHUD();
+            checkMilestones();
+            toast('Game Loaded!');
+        } else { toast('No save found'); }
+    } catch(e) { toast('Load failed.'); }
+}
+
+setInterval(() => { saveGame(); }, 60000); // Autosave
+
+// ==========================================
+// BOOT
+// ==========================================
+generateWorld();
+updateHUD();
+checkMilestones();
+requestAnimationFrame(gameLoop);
+
+</script>
+</body>
+</html>
